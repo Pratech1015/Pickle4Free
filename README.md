@@ -93,7 +93,7 @@ Other verified facts:
 
 * same gate works for the other free models (`mimo-v2.6-flash-free`, `mimo-v2.5-free`, `space-bunny-free`, …)
 * paid models need a valid Zen key + balance (`401` without, `Insufficient account funds` without credit)
-* anonymous requests are rate-limited per IP; requests with a key are rate-limited per key
+* anonymous requests are rate-limited per IP; requests with a key are rate-limited per key; using up the free quota returns `429 FreeUsageLimitError` with a long `Retry-After` (daily reset)
 * SSE response shape: standard OpenAI chunks with `reasoning_content` deltas, `usage` on chunks, `data: [DONE]`, then a stray `{"choices":[],"cost":"0"}` line (raw line iteration stops at `[DONE]`, buffered mode captures `cost`)
 
 Error types raised by the client:
@@ -103,7 +103,7 @@ Error types raised by the client:
 | `FreeTierError` | 403 | gate rejected the request (UA/session/stream/tools) |
 | `UpgradeRequiredError` | 426 | User-Agent version below the floor |
 | `AuthError` | 401 | bad/missing key (paid models); client falls back to anonymous once |
-| `RateLimitError` | 429 | rate limited (`.retry_after` set when known); auto-retried |
+| `RateLimitError` | 429 | rate limited (`.retry_after` set when known); short waits auto-retried, `Retry-After` over 60s (e.g. `FreeUsageLimitError` quota) raised immediately |
 | `UpstreamError` | 5xx | gateway/upstream failure; auto-retried with backoff |
 
 ---
@@ -113,7 +113,7 @@ Error types raised by the client:
 ```python
 PickleClient(
     base_url="https://opencode.ai/zen/v1",
-    api_key=...,            # "auto" (default): $OPENCODE_API_KEY → ~/.local/share/opencode/auth.json → anonymous
+    api_key=...,            # "auto" (default): $OPENCODE_API_KEY → anonymous (no API key is read from disk)
                             # None: force anonymous
     user_agent="opencode/1.18.32",
     session_id=None,        # generated once per client (stable → sticky routing affinity)

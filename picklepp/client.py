@@ -8,7 +8,6 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Union
 
 import aiohttp
@@ -27,9 +26,9 @@ DEFAULT_BASE_URL = "https://opencode.ai/zen/v1"
 DEFAULT_MODEL = "big-pickle"
 DEFAULT_USER_AGENT = "opencode/1.18.32"
 SESSION_RE = re.compile(r"^ses_[0-9a-f]{9}f[c-f][0-9a-f][0-9A-Za-z]{14}$")
-AUTH_JSON = Path.home() / ".local" / "share" / "opencode" / "auth.json"
 
 _AUTO = object()
+_MAX_RETRY_AFTER = 60.0
 
 GATE_TOOLS: List[Dict[str, Any]] = [
     {
@@ -66,18 +65,9 @@ def generate_session_id() -> str:
     return "ses_" + time_part + "".join(secrets.choice(alphabet) for _ in range(14))
 
 
-def saved_api_key() -> Optional[str]:
-    try:
-        data = json.loads(AUTH_JSON.read_text())
-        key = data.get("opencode", {}).get("key")
-        return key if isinstance(key, str) and key else None
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
 def resolve_api_key(api_key: Union[str, None, object] = _AUTO) -> Optional[str]:
     if api_key is _AUTO:
-        return os.environ.get("OPENCODE_API_KEY") or saved_api_key()
+        return os.environ.get("OPENCODE_API_KEY") or None
     if isinstance(api_key, str) and api_key:
         return api_key
     return None
@@ -427,7 +417,10 @@ class PickleClient:
             error = self._to_error(resp.status, payload, resp.headers)
             resp.release()
             if isinstance(error, RateLimitError) and attempt < self.max_retries:
-                await asyncio.sleep(error.retry_after or self._backoff(attempt))
+                wait = error.retry_after or self._backoff(attempt)
+                if wait > _MAX_RETRY_AFTER:
+                    raise error
+                await asyncio.sleep(wait)
                 last = error
                 continue
             if isinstance(error, UpstreamError) and error.status and error.status >= 500 and attempt < self.max_retries:
